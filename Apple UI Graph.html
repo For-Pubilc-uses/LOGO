@@ -1,0 +1,1006 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Apple UI Graph — Animated</title>
+  <style>
+    html, body { margin: 0; padding: 0; height: 100%; background: #fff; overflow: hidden; }
+    #root { position: fixed; inset: 0; }
+  </style>
+  <script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+</head>
+<body>
+  <div id="root"></div>
+
+  <!-- animations.jsx: Stage, Sprite, Easing, helpers -->
+  <script type="text/babel">
+// ── Easing functions ────────────────────────────────────────────────────────
+const Easing = {
+  linear: (t) => t,
+  easeInQuad:    (t) => t * t,
+  easeOutQuad:   (t) => t * (2 - t),
+  easeInOutQuad: (t) => (t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t),
+  easeInCubic:    (t) => t * t * t,
+  easeOutCubic:   (t) => (--t) * t * t + 1,
+  easeInOutCubic: (t) => (t < 0.5 ? 4 * t * t * t : (t - 1) * (2 * t - 2) * (2 * t - 2) + 1),
+  easeInQuart:    (t) => t * t * t * t,
+  easeOutQuart:   (t) => 1 - (--t) * t * t * t,
+  easeInOutQuart: (t) => (t < 0.5 ? 8 * t * t * t * t : 1 - 8 * (--t) * t * t * t),
+  easeInExpo:  (t) => (t === 0 ? 0 : Math.pow(2, 10 * (t - 1))),
+  easeOutExpo: (t) => (t === 1 ? 1 : 1 - Math.pow(2, -10 * t)),
+  easeInOutExpo: (t) => {
+    if (t === 0) return 0; if (t === 1) return 1;
+    if (t < 0.5) return 0.5 * Math.pow(2, 20 * t - 10);
+    return 1 - 0.5 * Math.pow(2, -20 * t + 10);
+  },
+  easeInSine:    (t) => 1 - Math.cos((t * Math.PI) / 2),
+  easeOutSine:   (t) => Math.sin((t * Math.PI) / 2),
+  easeInOutSine: (t) => -(Math.cos(Math.PI * t) - 1) / 2,
+  easeOutBack: (t) => {
+    const c1 = 1.70158, c3 = c1 + 1;
+    return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+  },
+  easeInBack: (t) => {
+    const c1 = 1.70158, c3 = c1 + 1;
+    return c3 * t * t * t - c1 * t * t;
+  },
+  easeInOutBack: (t) => {
+    const c1 = 1.70158, c2 = c1 * 1.525;
+    return t < 0.5
+      ? (Math.pow(2 * t, 2) * ((c2 + 1) * 2 * t - c2)) / 2
+      : (Math.pow(2 * t - 2, 2) * ((c2 + 1) * (t * 2 - 2) + c2) + 2) / 2;
+  },
+  easeOutElastic: (t) => {
+    const c4 = (2 * Math.PI) / 3;
+    if (t === 0) return 0; if (t === 1) return 1;
+    return Math.pow(2, -10 * t) * Math.sin((t * 10 - 0.75) * c4) + 1;
+  },
+};
+
+const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+
+function interpolate(input, output, ease = Easing.linear) {
+  return (t) => {
+    if (t <= input[0]) return output[0];
+    if (t >= input[input.length - 1]) return output[output.length - 1];
+    for (let i = 0; i < input.length - 1; i++) {
+      if (t >= input[i] && t <= input[i + 1]) {
+        const span = input[i + 1] - input[i];
+        const local = span === 0 ? 0 : (t - input[i]) / span;
+        const easeFn = Array.isArray(ease) ? (ease[i] || Easing.linear) : ease;
+        return output[i] + (output[i + 1] - output[i]) * easeFn(local);
+      }
+    }
+    return output[output.length - 1];
+  };
+}
+
+function animate({ from = 0, to = 1, start = 0, end = 1, ease = Easing.easeInOutCubic }) {
+  return (t) => {
+    if (t <= start) return from;
+    if (t >= end) return to;
+    const local = (t - start) / (end - start);
+    return from + (to - from) * ease(local);
+  };
+}
+
+const TimelineContext = React.createContext({ time: 0, duration: 10, playing: false });
+const useTime = () => React.useContext(TimelineContext).time;
+const useTimeline = () => React.useContext(TimelineContext);
+
+const SpriteContext = React.createContext({ localTime: 0, progress: 0, duration: 0 });
+const useSprite = () => React.useContext(SpriteContext);
+
+function Sprite({ start = 0, end = Infinity, children, keepMounted = false }) {
+  const { time } = useTimeline();
+  const visible = time >= start && time <= end;
+  if (!visible && !keepMounted) return null;
+  const duration = end - start;
+  const localTime = Math.max(0, time - start);
+  const progress = duration > 0 && isFinite(duration) ? clamp(localTime / duration, 0, 1) : 0;
+  const value = { localTime, progress, duration, visible };
+  return (
+    <SpriteContext.Provider value={value}>
+      {typeof children === 'function' ? children(value) : children}
+    </SpriteContext.Provider>
+  );
+}
+
+function TextSprite({
+  text, x = 0, y = 0, size = 48, color = '#111',
+  font = 'Inter, system-ui, sans-serif', weight = 600,
+  entryDur = 0.45, exitDur = 0.35,
+  entryEase = Easing.easeOutBack, exitEase = Easing.easeInCubic,
+  align = 'left', letterSpacing = '-0.01em',
+}) {
+  const { localTime, duration } = useSprite();
+  const exitStart = Math.max(0, duration - exitDur);
+  let opacity = 1, ty = 0;
+  if (localTime < entryDur) {
+    const t = entryEase(clamp(localTime / entryDur, 0, 1));
+    opacity = t; ty = (1 - t) * 16;
+  } else if (localTime > exitStart) {
+    const t = exitEase(clamp((localTime - exitStart) / exitDur, 0, 1));
+    opacity = 1 - t; ty = -t * 8;
+  }
+  const translateX = align === 'center' ? '-50%' : align === 'right' ? '-100%' : '0';
+  return (
+    <div style={{
+      position: 'absolute', left: x, top: y,
+      transform: `translate(${translateX}, ${ty}px)`, opacity,
+      fontFamily: font, fontSize: size, fontWeight: weight, color,
+      letterSpacing, whiteSpace: 'pre', lineHeight: 1.1, willChange: 'transform, opacity',
+    }}>{text}</div>
+  );
+}
+
+function ImageSprite({
+  src, x = 0, y = 0, width = 400, height = 300,
+  entryDur = 0.6, exitDur = 0.4, kenBurns = false, kenBurnsScale = 1.08,
+  radius = 12, fit = 'cover', placeholder = null,
+}) {
+  const { localTime, duration } = useSprite();
+  const exitStart = Math.max(0, duration - exitDur);
+  let opacity = 1, scale = 1;
+  if (localTime < entryDur) {
+    const t = Easing.easeOutCubic(clamp(localTime / entryDur, 0, 1));
+    opacity = t; scale = 0.96 + 0.04 * t;
+  } else if (localTime > exitStart) {
+    const t = Easing.easeInCubic(clamp((localTime - exitStart) / exitDur, 0, 1));
+    opacity = 1 - t; scale = (kenBurns ? kenBurnsScale : 1) + 0.02 * t;
+  } else if (kenBurns) {
+    const holdSpan = exitStart - entryDur;
+    const holdT = holdSpan > 0 ? (localTime - entryDur) / holdSpan : 0;
+    scale = 1 + (kenBurnsScale - 1) * holdT;
+  }
+  const content = placeholder ? (
+    <div style={{
+      width: '100%', height: '100%',
+      display: 'flex', alignItems: 'center', justifyContent: 'center',
+      background: 'repeating-linear-gradient(135deg, #e9e6df 0 10px, #dcd8cf 10px 20px)',
+      color: '#6b6458', fontFamily: 'JetBrains Mono, ui-monospace, monospace',
+      fontSize: 13, letterSpacing: '0.04em', textTransform: 'uppercase',
+    }}>{placeholder.label || 'image'}</div>
+  ) : (
+    <img src={src} alt="" style={{ width: '100%', height: '100%', objectFit: fit, display: 'block' }} />
+  );
+  return (
+    <div style={{
+      position: 'absolute', left: x, top: y, width, height, opacity,
+      transform: `scale(${scale})`, transformOrigin: 'center',
+      borderRadius: radius, overflow: 'hidden', willChange: 'transform, opacity',
+    }}>{content}</div>
+  );
+}
+
+function RectSprite({
+  x = 0, y = 0, width = 100, height = 100, color = '#111', radius = 8,
+  entryDur = 0.4, exitDur = 0.3, render,
+}) {
+  const spriteCtx = useSprite();
+  const { localTime, duration } = spriteCtx;
+  const exitStart = Math.max(0, duration - exitDur);
+  let opacity = 1, scale = 1;
+  if (localTime < entryDur) {
+    const t = Easing.easeOutBack(clamp(localTime / entryDur, 0, 1));
+    opacity = clamp(localTime / entryDur, 0, 1); scale = 0.4 + 0.6 * t;
+  } else if (localTime > exitStart) {
+    const t = Easing.easeInQuad(clamp((localTime - exitStart) / exitDur, 0, 1));
+    opacity = 1 - t; scale = 1 - 0.15 * t;
+  }
+  const overrides = render ? render(spriteCtx) : {};
+  return (
+    <div style={{
+      position: 'absolute', left: x, top: y, width, height, background: color,
+      borderRadius: radius, opacity, transform: `scale(${scale})`,
+      transformOrigin: 'center', willChange: 'transform, opacity', ...overrides,
+    }} />
+  );
+}
+
+function Stage({
+  width = 1280, height = 720, duration = 10, background = '#f6f4ef',
+  loop = true, autoplay = true, persistKey = 'animstage', children,
+}) {
+  const [time, setTime] = React.useState(() => {
+    try {
+      const v = parseFloat(localStorage.getItem(persistKey + ':t') || '0');
+      return isFinite(v) ? clamp(v, 0, duration) : 0;
+    } catch { return 0; }
+  });
+  const [playing, setPlaying] = React.useState(autoplay);
+  const [hoverTime, setHoverTime] = React.useState(null);
+  const [scale, setScale] = React.useState(1);
+  const stageRef = React.useRef(null);
+  const canvasRef = React.useRef(null);
+  const rafRef = React.useRef(null);
+  const lastTsRef = React.useRef(null);
+
+  React.useEffect(() => {
+    try { localStorage.setItem(persistKey + ':t', String(time)); } catch {}
+  }, [time, persistKey]);
+
+  React.useEffect(() => {
+    if (!stageRef.current) return;
+    const el = stageRef.current;
+    const measure = () => {
+      const barH = 44;
+      const s = Math.min(el.clientWidth / width, (el.clientHeight - barH) / height);
+      setScale(Math.max(0.05, s));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    window.addEventListener('resize', measure);
+    return () => { ro.disconnect(); window.removeEventListener('resize', measure); };
+  }, [width, height]);
+
+  React.useEffect(() => {
+    if (!playing) { lastTsRef.current = null; return; }
+    const step = (ts) => {
+      if (lastTsRef.current == null) lastTsRef.current = ts;
+      const dt = (ts - lastTsRef.current) / 1000;
+      lastTsRef.current = ts;
+      setTime((t) => {
+        let next = t + dt;
+        if (next >= duration) {
+          if (loop) next = next % duration;
+          else { next = duration; setPlaying(false); }
+        }
+        return next;
+      });
+      rafRef.current = requestAnimationFrame(step);
+    };
+    rafRef.current = requestAnimationFrame(step);
+    return () => { if (rafRef.current) cancelAnimationFrame(rafRef.current); lastTsRef.current = null; };
+  }, [playing, duration, loop]);
+
+  React.useEffect(() => {
+    const onKey = (e) => {
+      if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+      if (e.code === 'Space') { e.preventDefault(); setPlaying(p => !p); }
+      else if (e.code === 'ArrowLeft') setTime(t => clamp(t - (e.shiftKey ? 1 : 0.1), 0, duration));
+      else if (e.code === 'ArrowRight') setTime(t => clamp(t + (e.shiftKey ? 1 : 0.1), 0, duration));
+      else if (e.key === '0' || e.code === 'Home') setTime(0);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [duration]);
+
+  const displayTime = hoverTime != null ? hoverTime : time;
+  const ctxValue = React.useMemo(
+    () => ({ time: displayTime, duration, playing, setTime, setPlaying }),
+    [displayTime, duration, playing]
+  );
+
+  return (
+    <div ref={stageRef} style={{
+      position: 'absolute', inset: 0,
+      display: 'flex', flexDirection: 'column', alignItems: 'center',
+      background: '#0a0a0a', fontFamily: 'Inter, system-ui, sans-serif',
+    }}>
+      <div style={{
+        flex: 1, width: '100%',
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        overflow: 'hidden', minHeight: 0,
+      }}>
+        <div ref={canvasRef} style={{
+          width, height, background, position: 'relative',
+          transform: `scale(${scale})`, transformOrigin: 'center',
+          flexShrink: 0, boxShadow: '0 20px 60px rgba(0,0,0,0.4)', overflow: 'hidden',
+        }}>
+          <TimelineContext.Provider value={ctxValue}>
+            {children}
+          </TimelineContext.Provider>
+        </div>
+      </div>
+      <PlaybackBar
+        time={displayTime} actualTime={time} duration={duration} playing={playing}
+        onPlayPause={() => setPlaying(p => !p)}
+        onReset={() => setTime(0)}
+        onSeek={(t) => setTime(t)}
+        onHover={(t) => setHoverTime(t)}
+      />
+    </div>
+  );
+}
+
+function PlaybackBar({ time, duration, playing, onPlayPause, onReset, onSeek, onHover }) {
+  const trackRef = React.useRef(null);
+  const [dragging, setDragging] = React.useState(false);
+
+  const timeFromEvent = React.useCallback((e) => {
+    const rect = trackRef.current.getBoundingClientRect();
+    const x = clamp((e.clientX - rect.left) / rect.width, 0, 1);
+    return x * duration;
+  }, [duration]);
+
+  const onTrackMove = (e) => {
+    if (!trackRef.current) return;
+    if (dragging) onSeek(timeFromEvent(e));
+    else onHover(timeFromEvent(e));
+  };
+  const onTrackLeave = () => { if (!dragging) onHover(null); };
+  const onTrackDown = (e) => {
+    setDragging(true); onSeek(timeFromEvent(e)); onHover(null);
+  };
+
+  React.useEffect(() => {
+    if (!dragging) return;
+    const onUp = () => setDragging(false);
+    const onMove = (e) => { if (trackRef.current) onSeek(timeFromEvent(e)); };
+    window.addEventListener('mouseup', onUp);
+    window.addEventListener('mousemove', onMove);
+    return () => { window.removeEventListener('mouseup', onUp); window.removeEventListener('mousemove', onMove); };
+  }, [dragging, timeFromEvent, onSeek]);
+
+  const pct = duration > 0 ? (time / duration) * 100 : 0;
+  const fmt = (t) => {
+    const total = Math.max(0, t);
+    const m = Math.floor(total / 60);
+    const s = Math.floor(total % 60);
+    const cs = Math.floor((total * 100) % 100);
+    return `${String(m).padStart(1, '0')}:${String(s).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
+  };
+  const mono = 'JetBrains Mono, ui-monospace, SFMono-Regular, monospace';
+
+  return (
+    <div style={{
+      display: 'flex', alignItems: 'center', gap: 12,
+      padding: '8px 16px', background: 'rgba(20,20,20,0.92)',
+      borderTop: '1px solid rgba(255,255,255,0.08)',
+      width: '100%', maxWidth: 680, alignSelf: 'center',
+      borderRadius: 8, color: '#f6f4ef',
+      fontFamily: 'Inter, system-ui, sans-serif', userSelect: 'none', flexShrink: 0,
+    }}>
+      <IconButton onClick={onReset} title="Return to start (0)">
+        <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+          <path d="M3 2v10M12 2L5 7l7 5V2z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round"/>
+        </svg>
+      </IconButton>
+      <IconButton onClick={onPlayPause} title="Play/pause (space)">
+        {playing ? (
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+            <rect x="3" y="2" width="3" height="10" fill="currentColor"/>
+            <rect x="8" y="2" width="3" height="10" fill="currentColor"/>
+          </svg>
+        ) : (
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+            <path d="M3 2l9 5-9 5V2z" fill="currentColor"/>
+          </svg>
+        )}
+      </IconButton>
+      <div style={{
+        fontFamily: mono, fontSize: 12, fontVariantNumeric: 'tabular-nums',
+        width: 64, textAlign: 'right', color: '#f6f4ef',
+      }}>{fmt(time)}</div>
+      <div
+        ref={trackRef}
+        onMouseMove={onTrackMove} onMouseLeave={onTrackLeave} onMouseDown={onTrackDown}
+        style={{ flex: 1, height: 22, position: 'relative', cursor: 'pointer', display: 'flex', alignItems: 'center' }}
+      >
+        <div style={{ position: 'absolute', left: 0, right: 0, height: 4, background: 'rgba(255,255,255,0.12)', borderRadius: 2 }}/>
+        <div style={{ position: 'absolute', left: 0, width: `${pct}%`, height: 4, background: 'oklch(72% 0.12 250)', borderRadius: 2 }}/>
+        <div style={{
+          position: 'absolute', left: `${pct}%`, top: '50%',
+          width: 12, height: 12, marginLeft: -6, marginTop: -6,
+          background: '#fff', borderRadius: 6, boxShadow: '0 2px 4px rgba(0,0,0,0.4)',
+        }}/>
+      </div>
+      <div style={{
+        fontFamily: mono, fontSize: 12, fontVariantNumeric: 'tabular-nums',
+        width: 64, textAlign: 'left', color: 'rgba(246,244,239,0.55)',
+      }}>{fmt(duration)}</div>
+    </div>
+  );
+}
+
+function IconButton({ children, onClick, title }) {
+  const [hover, setHover] = React.useState(false);
+  return (
+    <button onClick={onClick} title={title}
+      onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}
+      style={{
+        width: 28, height: 28, display: 'flex', alignItems: 'center', justifyContent: 'center',
+        background: hover ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.04)',
+        border: '1px solid rgba(255,255,255,0.1)', borderRadius: 6,
+        color: '#f6f4ef', cursor: 'pointer', padding: 0, transition: 'background 120ms',
+      }}>{children}</button>
+  );
+}
+
+Object.assign(window, {
+  Easing, interpolate, animate, clamp,
+  TimelineContext, useTime, useTimeline,
+  Sprite, SpriteContext, useSprite,
+  TextSprite, ImageSprite, RectSprite,
+  Stage, PlaybackBar,
+});
+  </script>
+
+  <!-- chart.jsx: Apple Stocks-style graph scene -->
+  <script type="text/babel">
+// ── Apple-y easing curves ────────────────────────────────────────────────────
+const AppleEase = {
+  smooth: (t) => {
+    if (t <= 0) return 0; if (t >= 1) return 1;
+    return 1 - Math.pow(1 - t, 4.2);
+  },
+  aeEase: (t) => {
+    if (t <= 0) return 0; if (t >= 1) return 1;
+    return t * t * t * (t * (t * 6 - 15) + 10);
+  },
+  spring: (t) => {
+    if (t <= 0) return 0; if (t >= 1) return 1;
+    const a = -10, w = 6.5;
+    return 1 - Math.exp(a * t) * Math.cos(w * t);
+  },
+  inOut: (t) => {
+    if (t <= 0) return 0; if (t >= 1) return 1;
+    return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+  },
+  fade: (t) => Math.min(1, Math.max(0, t)),
+};
+
+// ── Chart data ───────────────────────────────────────────────────────────────
+const RAW_SERIES = (() => {
+  const N = 80;
+  const out = [];
+  for (let i = 0; i < N; i++) {
+    const x = i / (N - 1);
+    const trend = 38 * x;
+    const wave1 = 12 * Math.sin(x * 6.2 + 0.7);
+    const wave2 = 6  * Math.sin(x * 13.4 + 1.9);
+    const wave3 = 3  * Math.sin(x * 28.0 + 0.3);
+    const dip   = -14 * Math.exp(-Math.pow((x - 0.32) / 0.06, 2));
+    const surge =  10 * Math.exp(-Math.pow((x - 0.74) / 0.09, 2));
+    out.push(100 + trend + wave1 + wave2 + wave3 + dip + surge);
+  }
+  return out;
+})();
+
+const PRICE_OPEN  = 188.46;
+const PRICE_CLOSE = 232.47;
+const PRICE_HIGH  = 234.12;
+const PRICE_LOW   = 184.20;
+
+function buildPath(width, height, padding) {
+  const min = Math.min(...RAW_SERIES);
+  const max = Math.max(...RAW_SERIES);
+  const range = max - min;
+  const innerW = width - padding.left - padding.right;
+  const innerH = height - padding.top - padding.bottom;
+  const pts = RAW_SERIES.map((v, i) => ({
+    x: padding.left + (i / (RAW_SERIES.length - 1)) * innerW,
+    y: padding.top + (1 - (v - min) / range) * innerH,
+  }));
+  let d = `M ${pts[0].x.toFixed(2)} ${pts[0].y.toFixed(2)}`;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[i - 1] || pts[i];
+    const p1 = pts[i];
+    const p2 = pts[i + 1];
+    const p3 = pts[i + 2] || p2;
+    const tension = 0.5;
+    const c1x = p1.x + (p2.x - p0.x) / 6 * tension * 2;
+    const c1y = p1.y + (p2.y - p0.y) / 6 * tension * 2;
+    const c2x = p2.x - (p3.x - p1.x) / 6 * tension * 2;
+    const c2y = p2.y - (p3.y - p1.y) / 6 * tension * 2;
+    d += ` C ${c1x.toFixed(2)} ${c1y.toFixed(2)}, ${c2x.toFixed(2)} ${c2y.toFixed(2)}, ${p2.x.toFixed(2)} ${p2.y.toFixed(2)}`;
+  }
+  let peakIdx = 0;
+  for (let i = 1; i < RAW_SERIES.length; i++) {
+    if (RAW_SERIES[i] > RAW_SERIES[peakIdx]) peakIdx = i;
+  }
+  return { d, pts, peakIdx, min, max };
+}
+
+// ── Backdrop ─────────────────────────────────────────────────────────────────
+function Backdrop() {
+  const t = useTime();
+  const breathe = 1 + 0.004 * Math.sin(t * 0.6);
+  return (
+    <>
+      <div style={{
+        position: 'absolute', inset: 0,
+        background: 'radial-gradient(120% 80% at 50% 0%, #FFFFFF 0%, #F7F7F9 55%, #EEEEF2 100%)',
+      }} />
+      <div style={{
+        position: 'absolute', inset: 0,
+        background: 'radial-gradient(60% 50% at 70% 30%, rgba(255,149,0,0.07), transparent 70%)',
+        transform: `scale(${breathe})`,
+        transformOrigin: 'center',
+      }} />
+      <div style={{
+        position: 'absolute', inset: 0, opacity: 0.035,
+        backgroundImage: 'url("data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%22120%22 height=%22120%22><filter id=%22n%22><feTurbulence baseFrequency=%220.9%22 numOctaves=%222%22 stitchTiles=%22stitch%22/></filter><rect width=%22100%25%22 height=%22100%25%22 filter=%22url(%23n)%22/></svg>")',
+        mixBlendMode: 'multiply',
+      }} />
+    </>
+  );
+}
+
+// ── Status bar ────────────────────────────────────────────────────────────────
+function StatusBar({ y = 24 }) {
+  const t = useTime();
+  const enter = AppleEase.aeEase(clamp(t / 0.9, 0, 1));
+  return (
+    <div style={{
+      position: 'absolute', left: '50%', top: y,
+      transform: `translate(-50%, ${(1 - enter) * -14}px)`,
+      opacity: enter, display: 'flex', alignItems: 'center', gap: 14,
+      color: 'rgba(0,0,0,0.85)',
+      fontFamily: 'ui-sans-serif, -apple-system, "SF Pro Display", system-ui',
+      fontSize: 16, fontWeight: 600, letterSpacing: '-0.01em',
+      width: 520, justifyContent: 'space-between', padding: '0 28px',
+    }}>
+      <span style={{ fontVariantNumeric: 'tabular-nums' }}>9:41</span>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <svg width="18" height="11" viewBox="0 0 18 11" fill="none">
+          {[3,5,7,9].map((h, i) => (
+            <rect key={i} x={i * 4} y={11 - h} width="2.5" height={h} rx="0.6" fill="rgba(0,0,0,0.85)"/>
+          ))}
+        </svg>
+        <svg width="16" height="11" viewBox="0 0 16 11" fill="none">
+          <path d="M8 9.5l1.5-1.5a2 2 0 00-3 0L8 9.5z" fill="rgba(0,0,0,0.85)"/>
+          <path d="M3.5 5l1.4 1.4a4.3 4.3 0 016.2 0L12.5 5a6.3 6.3 0 00-9 0z" fill="rgba(0,0,0,0.55)"/>
+          <path d="M0.5 2l1.4 1.4a8.6 8.6 0 0112.2 0L15.5 2a10.6 10.6 0 00-15 0z" fill="rgba(0,0,0,0.35)"/>
+        </svg>
+        <svg width="26" height="12" viewBox="0 0 26 12" fill="none">
+          <rect x="0.5" y="0.5" width="22" height="11" rx="3" stroke="rgba(0,0,0,0.35)"/>
+          <rect x="2" y="2" width="18" height="8" rx="1.5" fill="rgba(0,0,0,0.85)"/>
+          <rect x="23.5" y="4" width="2" height="4" rx="1" fill="rgba(0,0,0,0.35)"/>
+        </svg>
+      </div>
+    </div>
+  );
+}
+
+// ── Card header ───────────────────────────────────────────────────────────────
+function CardHeader({ x, y }) {
+  const t = useTime();
+  const enter = AppleEase.aeEase(clamp((t - 0.4) / 0.9, 0, 1));
+  return (
+    <div style={{
+      position: 'absolute', left: x, top: y,
+      transform: `translateY(${(1 - enter) * 22}px)`, opacity: enter,
+    }}>
+      <div style={{
+        color: 'rgba(0,0,0,0.55)', fontSize: 22, fontWeight: 500,
+        letterSpacing: '0.02em',
+        fontFamily: '"SF Pro Text", ui-sans-serif, -apple-system, system-ui',
+        marginBottom: 6,
+      }}>Apple Inc.</div>
+      <div style={{
+        color: '#1D1D1F', fontSize: 64, fontWeight: 700,
+        letterSpacing: '-0.025em',
+        fontFamily: '"SF Pro Display", ui-sans-serif, -apple-system, system-ui',
+        lineHeight: 1, display: 'flex', alignItems: 'baseline', gap: 14,
+      }}>
+        AAPL
+        <span style={{ fontSize: 22, fontWeight: 500, color: 'rgba(0,0,0,0.4)', letterSpacing: 0 }}>NASDAQ</span>
+      </div>
+    </div>
+  );
+}
+
+// ── Price counter ─────────────────────────────────────────────────────────────
+function PriceCounter({ x, y }) {
+  const t = useTime();
+  const start = 0.9, end = 3.4;
+  const tx = clamp((t - start) / (end - start), 0, 1);
+  const eased = AppleEase.aeEase(tx);
+  const price = PRICE_OPEN + (PRICE_CLOSE - PRICE_OPEN) * eased;
+  const reveal = AppleEase.aeEase(clamp((t - 0.7) / 0.9, 0, 1));
+  const chipT = clamp((t - 3.0) / 0.8, 0, 1);
+  const chipEnter = AppleEase.spring(chipT);
+  const change = price - PRICE_OPEN;
+  const pct = (change / PRICE_OPEN) * 100;
+  const isUp = change >= 0;
+
+  return (
+    <div style={{
+      position: 'absolute', right: x, top: y,
+      opacity: reveal, transform: `translateY(${(1 - reveal) * 22}px)`,
+      textAlign: 'right',
+    }}>
+      <div style={{
+        color: '#1D1D1F', fontSize: 76, fontWeight: 700,
+        letterSpacing: '-0.03em', lineHeight: 1,
+        fontFamily: '"SF Pro Display", ui-sans-serif, -apple-system, system-ui',
+        fontVariantNumeric: 'tabular-nums',
+        display: 'flex', alignItems: 'baseline', justifyContent: 'flex-end', gap: 6,
+      }}>
+        <span style={{ fontSize: 36, fontWeight: 500, color: 'rgba(0,0,0,0.55)', letterSpacing: 0 }}>$</span>
+        {price.toFixed(2)}
+      </div>
+      <div style={{
+        display: 'flex', justifyContent: 'flex-end', marginTop: 14,
+        opacity: chipEnter,
+        transform: `scale(${0.7 + 0.3 * chipEnter}) translateY(${(1 - chipEnter) * 8}px)`,
+        transformOrigin: 'right center',
+      }}>
+        <div style={{
+          display: 'inline-flex', alignItems: 'center', gap: 8,
+          padding: '8px 14px',
+          background: isUp ? 'rgba(255,149,0,0.14)' : 'rgba(255,59,48,0.14)',
+          border: `1px solid ${isUp ? 'rgba(255,149,0,0.32)' : 'rgba(255,59,48,0.32)'}`,
+          borderRadius: 999,
+          color: isUp ? '#FF9500' : '#FF3B30',
+          fontFamily: '"SF Pro Text", ui-sans-serif, -apple-system, system-ui',
+          fontSize: 22, fontWeight: 600, letterSpacing: '-0.01em',
+          fontVariantNumeric: 'tabular-nums',
+        }}>
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none"
+            style={{ transform: isUp ? 'rotate(0deg)' : 'rotate(180deg)' }}>
+            <path d="M7 2 L12 8 H9 V12 H5 V8 H2 Z" fill="currentColor"/>
+          </svg>
+          {(isUp ? '+' : '') + change.toFixed(2)} ({(isUp ? '+' : '') + pct.toFixed(2)}%)
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Range tabs ────────────────────────────────────────────────────────────────
+function RangeTabs({ x, y, width }) {
+  const t = useTime();
+  const labels = ['1D', '1W', '1M', '3M', '6M', '1Y', '5Y'];
+  const activeIdx = 5;
+  const base = 1.3, stagger = 0.08;
+  return (
+    <div style={{
+      position: 'absolute', left: x, top: y, width,
+      display: 'flex', justifyContent: 'space-between',
+      fontFamily: '"SF Pro Text", ui-sans-serif, -apple-system, system-ui',
+    }}>
+      {labels.map((label, i) => {
+        const enter = AppleEase.aeEase(clamp((t - (base + i * stagger)) / 0.9, 0, 1));
+        const active = i === activeIdx;
+        const highlightT = AppleEase.aeEase(clamp((t - 1.9) / 0.9, 0, 1));
+        return (
+          <div key={label} style={{
+            position: 'relative', padding: '10px 22px',
+            opacity: enter, transform: `translateY(${(1 - enter) * 18}px)`,
+          }}>
+            {active && (
+              <div style={{
+                position: 'absolute', inset: 0,
+                background: 'rgba(0,0,0,0.05)',
+                border: '1px solid rgba(0,0,0,0.08)', borderRadius: 12,
+                transform: `scale(${0.6 + 0.4 * highlightT})`, opacity: highlightT,
+              }} />
+            )}
+            <div style={{
+              position: 'relative',
+              color: active ? '#1D1D1F' : 'rgba(0,0,0,0.5)',
+              fontSize: 22, fontWeight: active ? 700 : 500,
+              letterSpacing: '-0.01em', fontVariantNumeric: 'tabular-nums',
+            }}>{label}</div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// ── Chart ─────────────────────────────────────────────────────────────────────
+function Chart({ x, y, width, height }) {
+  const t = useTime();
+  const padding = { top: 30, right: 60, bottom: 60, left: 20 };
+  const { d, pts, peakIdx, min, max } = React.useMemo(
+    () => buildPath(width, height, padding), [width, height]
+  );
+
+  const drawStart = 2.0, drawEnd = 4.0;
+  const drawT = clamp((t - drawStart) / (drawEnd - drawStart), 0, 1);
+  const eDraw = AppleEase.aeEase(drawT);
+
+  const pathRef = React.useRef(null);
+  const [totalLen, setTotalLen] = React.useState(0);
+  React.useEffect(() => {
+    if (pathRef.current) setTotalLen(pathRef.current.getTotalLength());
+  }, [d]);
+
+  const tracerPos = React.useMemo(() => {
+    if (!pathRef.current || totalLen === 0) return null;
+    try { return pathRef.current.getPointAtLength(totalLen * eDraw); }
+    catch { return null; }
+  }, [eDraw, totalLen, d]);
+
+  const fillT = AppleEase.aeEase(clamp((t - drawStart - 0.05) / (drawEnd - drawStart), 0, 1));
+  const peakT = AppleEase.spring(clamp((t - 4.3) / 0.6, 0, 1));
+
+  const priceLabels = [PRICE_HIGH, (PRICE_HIGH + PRICE_LOW) / 2, PRICE_LOW];
+  const lastPt = pts[pts.length - 1];
+  const firstPt = pts[0];
+  const fillD = d + ` L ${lastPt.x.toFixed(2)} ${(height - padding.bottom).toFixed(2)} L ${firstPt.x.toFixed(2)} ${(height - padding.bottom).toFixed(2)} Z`;
+  const peakPt = pts[peakIdx];
+  const xLabels = ['9:30', '11:00', '12:30', '2:00', '3:30'];
+
+  return (
+    <div style={{ position: 'absolute', left: x, top: y, width, height }}>
+      <svg width={width} height={height} style={{ display: 'block', overflow: 'visible' }}>
+        <defs>
+          <linearGradient id="strokeGrad" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%"   stopColor="#FF6B00" stopOpacity="0.95"/>
+            <stop offset="60%"  stopColor="#FF9500" stopOpacity="1"/>
+            <stop offset="100%" stopColor="#FFB340" stopOpacity="1"/>
+          </linearGradient>
+          <linearGradient id="fillGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%"   stopColor="#FF9500" stopOpacity="0.32"/>
+            <stop offset="60%"  stopColor="#FF9500" stopOpacity="0.08"/>
+            <stop offset="100%" stopColor="#FF9500" stopOpacity="0"/>
+          </linearGradient>
+          <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
+            <feGaussianBlur stdDeviation="6" result="blur"/>
+            <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+          </filter>
+          <clipPath id="revealClip">
+            <rect x="0" y="0"
+              width={padding.left + eDraw * (width - padding.left - padding.right)}
+              height={height} />
+          </clipPath>
+          <clipPath id="fillClip">
+            <rect x="0" y="0"
+              width={padding.left + fillT * (width - padding.left - padding.right)}
+              height={height} />
+          </clipPath>
+        </defs>
+
+        {/* Y-axis: gridlines + price labels with offset animation */}
+        {priceLabels.map((p, i) => {
+          const yy = padding.top + (i / (priceLabels.length - 1)) * (height - padding.top - padding.bottom);
+          const rowOffset = 1.5 + i * 0.14;
+          const innerW = (width - padding.right) - padding.left;
+          const lineT = AppleEase.aeEase(clamp((t - rowOffset) / 0.9, 0, 1));
+          const labelT = AppleEase.aeEase(clamp((t - rowOffset - 0.18) / 0.9, 0, 1));
+          return (
+            <g key={i}>
+              <clipPath id={`grid-clip-${i}`}>
+                <rect x={padding.left} y={yy - 2} width={innerW * lineT} height={4} />
+              </clipPath>
+              <line
+                x1={padding.left} x2={width - padding.right} y1={yy} y2={yy}
+                stroke="rgba(0,0,0,0.18)" strokeWidth="1" strokeDasharray="2 6"
+                clipPath={`url(#grid-clip-${i})`}
+              />
+              <text
+                x={width - padding.right + 12} y={yy + 5}
+                fill="rgba(0,0,0,0.5)" fontSize="18"
+                fontFamily='"SF Pro Text", ui-sans-serif, -apple-system'
+                opacity={labelT}
+                transform={`translate(${(1 - labelT) * 22}, 0)`}
+                style={{ fontVariantNumeric: 'tabular-nums' }}
+              >{p.toFixed(2)}</text>
+            </g>
+          );
+        })}
+
+        {/* Gradient fill */}
+        <g clipPath="url(#fillClip)">
+          <path d={fillD} fill="url(#fillGrad)" />
+        </g>
+
+        {/* Glow stroke */}
+        <g clipPath="url(#revealClip)">
+          <path d={d} fill="none" stroke="url(#strokeGrad)" strokeWidth="6"
+            strokeLinecap="round" strokeLinejoin="round" opacity="0.4" filter="url(#glow)"/>
+          <path ref={pathRef} d={d} fill="none" stroke="url(#strokeGrad)"
+            strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round"/>
+        </g>
+
+        {/* Tracer dot */}
+        {tracerPos && eDraw > 0 && eDraw < 0.999 && (
+          <g>
+            <circle cx={tracerPos.x} cy={tracerPos.y} r="14" fill="#FF9500" opacity="0.22"/>
+            <circle cx={tracerPos.x} cy={tracerPos.y} r="6" fill="#FF9500"/>
+            <circle cx={tracerPos.x} cy={tracerPos.y} r="3" fill="#fff"/>
+          </g>
+        )}
+
+        {/* Endpoint dot with pulse */}
+        {eDraw >= 0.999 && (() => {
+          const final = pts[pts.length - 1];
+          const pulseT = (t - drawEnd) * 1.4;
+          const pulse = pulseT > 0 && pulseT < 1.2 ? (1 - pulseT / 1.2) : 0;
+          return (
+            <g>
+              <circle cx={final.x} cy={final.y} r={6 + 18 * pulse} fill="#FF9500" opacity={0.4 * pulse}/>
+              <circle cx={final.x} cy={final.y} r="6" fill="#FF9500"/>
+              <circle cx={final.x} cy={final.y} r="3" fill="#fff"/>
+            </g>
+          );
+        })()}
+
+        {/* Peak vertical guide */}
+        {peakT > 0 && (
+          <g opacity={peakT}>
+            <line
+              x1={peakPt.x} x2={peakPt.x} y1={peakPt.y + 8} y2={height - padding.bottom}
+              stroke="rgba(0,0,0,0.25)" strokeWidth="1" strokeDasharray="3 4"
+            />
+          </g>
+        )}
+
+        {/* X-axis: ticks + time labels with offset animation */}
+        {xLabels.map((lbl, i) => {
+          const xx = padding.left + (i / (xLabels.length - 1)) * (width - padding.left - padding.right);
+          const colOffset = 1.8 + i * 0.12;
+          const tickT = AppleEase.aeEase(clamp((t - colOffset) / 0.9, 0, 1));
+          const labelT = AppleEase.aeEase(clamp((t - colOffset - 0.18) / 0.9, 0, 1));
+          const tickLen = 8;
+          const baseY = height - padding.bottom;
+          return (
+            <g key={i}>
+              <line x1={xx} x2={xx} y1={baseY} y2={baseY + tickLen * tickT}
+                stroke="rgba(0,0,0,0.25)" strokeWidth="1"/>
+              <text x={xx} y={baseY + 32} textAnchor="middle"
+                fill="rgba(0,0,0,0.5)" fontSize="18"
+                fontFamily='"SF Pro Text", ui-sans-serif, -apple-system'
+                opacity={labelT} transform={`translate(0, ${(1 - labelT) * 18})`}
+                style={{ fontVariantNumeric: 'tabular-nums' }}
+              >{lbl}</text>
+            </g>
+          );
+        })}
+      </svg>
+
+      {/* Peak callout */}
+      {peakT > 0 && (
+        <div style={{
+          position: 'absolute', left: peakPt.x, top: peakPt.y - 16,
+          transform: `translate(-50%, calc(-100%)) scale(${0.7 + 0.3 * peakT})`,
+          transformOrigin: 'bottom center', opacity: peakT, pointerEvents: 'none',
+        }}>
+          <div style={{
+            background: 'rgba(255,255,255,0.88)',
+            backdropFilter: 'blur(20px)', WebkitBackdropFilter: 'blur(20px)',
+            border: '1px solid rgba(0,0,0,0.08)', borderRadius: 14,
+            padding: '10px 14px', color: '#1D1D1F',
+            fontFamily: '"SF Pro Text", ui-sans-serif, -apple-system, system-ui',
+            fontSize: 16, lineHeight: 1.2,
+            boxShadow: '0 16px 40px rgba(0,0,0,0.12), 0 2px 6px rgba(0,0,0,0.06)',
+            whiteSpace: 'nowrap',
+          }}>
+            <div style={{ color: 'rgba(0,0,0,0.5)', fontSize: 13, fontWeight: 500, letterSpacing: '0.04em' }}>
+              SESSION HIGH
+            </div>
+            <div style={{ fontSize: 22, fontWeight: 700, letterSpacing: '-0.02em', fontVariantNumeric: 'tabular-nums' }}>
+              ${PRICE_HIGH.toFixed(2)}
+            </div>
+          </div>
+          <div style={{
+            position: 'absolute', left: '50%', top: '100%',
+            transform: 'translateX(-50%)', width: 0, height: 0,
+            borderLeft: '7px solid transparent', borderRight: '7px solid transparent',
+            borderTop: '8px solid rgba(255,255,255,0.88)',
+          }} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Volume bars ───────────────────────────────────────────────────────────────
+function VolumeBars({ x, y, width, height }) {
+  const t = useTime();
+  const N = 44, start = 5.6, totalDur = 1.0;
+  const heights = React.useMemo(() => Array.from({ length: N }, (_, i) => {
+    const seriesIdx = Math.floor((i / N) * (RAW_SERIES.length - 1));
+    const v = RAW_SERIES[seriesIdx];
+    const noise = 0.5 + 0.5 * Math.sin(i * 7.1 + 2.3) + 0.3 * Math.sin(i * 13.2);
+    return clamp(0.25 + (v - 100) / 130 * 0.6 + 0.1 * noise, 0.08, 1);
+  }), []);
+  return (
+    <div style={{
+      position: 'absolute', left: x, top: y, width, height,
+      display: 'flex', alignItems: 'flex-end', gap: 2,
+    }}>
+      {heights.map((h, i) => {
+        const e = AppleEase.aeEase(clamp((t - start - i * (totalDur / N)) / 0.6, 0, 1));
+        const isUpBar = i > 0
+          ? RAW_SERIES[Math.floor((i / N) * (RAW_SERIES.length - 1))] >=
+            RAW_SERIES[Math.floor(((i - 1) / N) * (RAW_SERIES.length - 1))]
+          : true;
+        return (
+          <div key={i} style={{
+            flex: 1, height: `${h * 100 * e}%`,
+            background: isUpBar ? 'rgba(255,149,0,0.55)' : 'rgba(255,59,48,0.5)',
+            borderRadius: 2, transformOrigin: 'bottom',
+          }} />
+        );
+      })}
+    </div>
+  );
+}
+
+// ── Stat strip ────────────────────────────────────────────────────────────────
+function StatStrip({ x, y, width }) {
+  const t = useTime();
+  const stats = [
+    { label: 'Open',    value: '188.46' },
+    { label: 'High',    value: '234.12' },
+    { label: 'Low',     value: '184.20' },
+    { label: 'Vol',     value: '52.4M'  },
+    { label: 'Mkt Cap', value: '3.62T'  },
+  ];
+  const base = 6.2, stagger = 0.09;
+  return (
+    <div style={{
+      position: 'absolute', left: x, top: y, width,
+      display: 'flex', justifyContent: 'space-between',
+      fontFamily: '"SF Pro Text", ui-sans-serif, -apple-system, system-ui',
+    }}>
+      {stats.map((s, i) => {
+        const e = AppleEase.aeEase(clamp((t - (base + i * stagger)) / 0.9, 0, 1));
+        return (
+          <div key={s.label} style={{ opacity: e, transform: `translateY(${(1 - e) * 22}px)` }}>
+            <div style={{
+              color: 'rgba(0,0,0,0.45)', fontSize: 15, fontWeight: 500,
+              letterSpacing: '0.06em', textTransform: 'uppercase', marginBottom: 6,
+            }}>{s.label}</div>
+            <div style={{
+              color: '#1D1D1F', fontSize: 26, fontWeight: 600,
+              letterSpacing: '-0.02em', fontVariantNumeric: 'tabular-nums',
+            }}>{s.value}</div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// ── Main scene ────────────────────────────────────────────────────────────────
+function AppleChartScene() {
+  const t = useTime();
+  const cardEnter = AppleEase.aeEase(clamp(t / 1.1, 0, 1));
+  const breathT = clamp((t - 6.5) / 3, 0, 1);
+  const breathScale = 1 + AppleEase.inOut(breathT) * 0.02;
+  const secLabel = String(Math.floor(t)).padStart(2, '0');
+  return (
+    <div
+      data-screen-label={`t=${secLabel}s`}
+      style={{
+        position: 'absolute', inset: 0,
+        opacity: cardEnter,
+        transform: `scale(${0.97 + 0.03 * cardEnter}) scale(${breathScale})`,
+        transformOrigin: 'center center',
+      }}
+    >
+      <Backdrop />
+      <StatusBar y={32} />
+      <CardHeader x={120} y={120} />
+      <PriceCounter x={120} y={108} />
+      <RangeTabs x={120} y={260} width={1920 - 240} />
+      <Chart x={120} y={340} width={1920 - 240} height={520} />
+      <VolumeBars x={140} y={870} width={1920 - 280} height={62} />
+      <StatStrip x={120} y={970} width={1920 - 240} />
+    </div>
+  );
+}
+
+window.AppleChartScene = AppleChartScene;
+  </script>
+
+  <!-- App entry point -->
+  <script type="text/babel">
+function App() {
+  return (
+    <Stage
+      width={1920}
+      height={1080}
+      duration={10}
+      background="#FFFFFF"
+      persistKey="apple-chart"
+    >
+      <AppleChartScene />
+    </Stage>
+  );
+}
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>
